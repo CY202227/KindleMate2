@@ -233,6 +233,29 @@ InvariantCulture），行留着占住唯一键。这样"删过的词再导一次
 > 直接打开会报 `no such column: key`。迁入旧数据的通道是
 > **菜单「管理 → 导入 Kindle Mate 数据库 / 导入 Kindle Mate 2 数据库 / 导入 KMate 数据库」**（迁移，而非原地读取）。
 
+### 书籍改名后的来源名称映射（#10）
+
+`book_name_mappings` 以 `(source_title, source_author)` 精确匹配 My Clippings 的来源名称，
+保存 `target_title` 与可选 `target_author`（NULL 表示保留来源作者）。不引入书籍实体或书籍 ID，
+不做模糊匹配，也不自动合并不同版本；用户可以通过改为相同书名自行归并，现有按书名分组语义不变。
+
+`ClippingRepository.RenameBook` 在同一 SQLite 事务内更新已有标注、记录原名称，并将所有指向旧名称的
+映射直接改指新名称，因此连续改名不会形成映射链。空白作者保留已有作者与映射中的整理值。
+导入、回收站恢复和重建共用的 `HandleClippings` 在解析来源名称后应用映射，标注 key 与去重规则保持不变；
+原始剪藏行不改写。清空全部数据时清除映射，单独删除标注或重建时保留映射。
+
+导入另一份 KM/KM2 数据库时，`KmDatabaseService` 同时导入来源名称映射；相同
+`(source_title, source_author)` 的冲突保留**当前目标库**记录，不覆盖已有整理结果，重复导入幂等。
+新标注优先通过同 key 的原始剪藏行恢复来源书名、作者，再应用合并后的映射；没有原始行或未命中时
+按当前显示名称匹配。此处与 My Clippings 导入共用 `BookNameMappingResolver`，避免导入后显示源库名称、
+重建后却变为目标库名称。旧源库没有映射表时视为无映射，不补表、不改写源库；表存在但列损坏等错误
+仍使导入失败。映射批量写入在单独事务内完成，整体跨库导入仍沿用既有的分阶段提交语义。
+
+新库由建库脚本创建该表，当前格式老库在启动时通过 `EnsureBookNameMappingsSchemaIfNeeded` 幂等补建，
+`user_version` 保持 1。数据库文件备份自然包含映射；旧版程序不认识映射，降级后再次导入仍可能出现原书名。
+修复前已经改名的数据不自动追溯，避免猜测旧名称对应关系。同名同作者的版本在 My Clippings 中没有稳定 ID，
+无法据此自动区分；这次不新增版本识别或合并 UI。
+
 ### 设备 vocab.db 源库的只读打开与逐表降级（2026-10-15）
 
 设备上的 `vocab.db` 是**只读数据源**：`VocabDatabaseServiceFactory` 以 `Mode=ReadOnly` 打开
